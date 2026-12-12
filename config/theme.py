@@ -20,8 +20,13 @@ DARK = {
     "text": "#ECE8F4", "text_2": "#A9A3B6", "text_done": "#6E6880",
 }
 
-# Active palette. Dark mode (Day 4) will swap this.
-C = LIGHT
+# Fills that sit behind text in the selected state, and the single chart hue.
+LIGHT.update(selected="#B8A9E8", chart="#7F6BC4")
+DARK.update(selected="#6A5C9C", chart="#9683D6")
+
+# customtkinter takes (light, dark) pairs and switches them when the appearance changes
+C = {name: (LIGHT[name], DARK[name]) for name in LIGHT}
+INK = LIGHT["text"]     # text on pastel fills, which stay light in both modes
 
 SUBJECT_COLOURS = {
     "rose": "#F7B7B7", "butter": "#FCE1A8", "mint": "#BDE3C3", "sky": "#B5D8F0",
@@ -35,6 +40,14 @@ PAD = {"xs": 4, "sm": 8, "md": 12, "lg": 16, "xl": 24}
 
 PRIORITIES = ("high", "medium", "low")
 DATE_FMT = "%Y-%m-%d %H:%M"
+
+
+def resolve(colour) -> str:
+    """The single hex in use right now, for code that can't take a (light, dark) pair."""
+    if isinstance(colour, str):
+        return colour
+    import customtkinter as ctk
+    return colour[1 if ctk.get_appearance_mode() == "Dark" else 0]
 
 
 def font(size: str = "body", weight: str = "normal", overstrike: bool = False):

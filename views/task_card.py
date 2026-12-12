@@ -3,7 +3,7 @@ from datetime import datetime
 
 import customtkinter as ctk
 
-from config.theme import C, PAD, RADIUS, font
+from config.theme import C, INK, PAD, RADIUS, font, resolve
 from views.hover import bind_hover, bind_tree
 
 FADE_STEPS = 8
@@ -38,6 +38,7 @@ class TaskCard(ctk.CTkFrame):
         self.bg = C["overdue_bg"] if overdue else C["card"]
         super().__init__(master, fg_color=self.bg, corner_radius=RADIUS["card"], border_width=1)
         self.task = task
+        self.stale = False      # set once faded, so it is never reused
         self.set_selected(selected)
         self.grid_columnconfigure(2, weight=1)
         self._faders = []   # (widget, option, start colour) used by the completion animation
@@ -69,7 +70,7 @@ class TaskCard(ctk.CTkFrame):
         meta.grid(row=1, column=2, sticky="w", pady=(2, PAD["md"]))
         if category:
             chip = ctk.CTkLabel(meta, text=f"#{category.name}", fg_color=category.colour,
-                                corner_radius=8, text_color=C["text"], font=font("caption"),
+                                corner_radius=8, text_color=INK, font=font("caption"),
                                 height=20, padx=PAD["sm"])
             chip.pack(side="left", padx=(0, PAD["sm"]))
             self._faders.append((chip, "fg_color", category.colour))
@@ -126,6 +127,7 @@ class TaskCard(ctk.CTkFrame):
 
     def animate_completion(self, scheduler, on_done) -> None:
         """Strike through, then fade into the background. `scheduler` outlives the card."""
+        self.stale = True
         self.check.configure(state="disabled")
         self.title_label.configure(font=font("body", "bold", overstrike=True),
                                    text_color=C["text_done"])
@@ -139,10 +141,11 @@ class TaskCard(ctk.CTkFrame):
                 on_done()
                 return
             t = i / FADE_STEPS
-            self.configure(fg_color=blend(self.bg, C["bg"], t),
-                           border_color=blend(C["border"], C["bg"], t))
+            page = resolve(C["bg"])
+            self.configure(fg_color=blend(resolve(self.bg), page, t),
+                           border_color=blend(resolve(C["border"]), page, t))
             for widget, option, start in self._faders:
-                widget.configure(**{option: blend(start, C["bg"], t)})
+                widget.configure(**{option: blend(resolve(start), page, t)})
             scheduler.after(FADE_MS, lambda: step(i + 1))
 
         scheduler.after(STRIKE_HOLD_MS, lambda: step(1))

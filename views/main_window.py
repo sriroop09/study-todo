@@ -3,11 +3,14 @@ import tkinter
 
 import customtkinter as ctk
 
+from config.paths import resource_path
 from config.theme import C, PAD, RADIUS, font
 from views.detail_panel import DetailPanel
 from views.exams_view import ExamsView
 from views.quick_add import QuickAdd
+from views.settings_view import SettingsView
 from views.sidebar import Sidebar
+from views.stats_view import StatsView
 from views.task_list_view import TaskListView, empty_message
 from views.toast import Toast
 
@@ -21,6 +24,10 @@ class MainWindow(ctk.CTk):
         super().__init__(fg_color=C["bg"])
         self.controller = controller
         self.title("Study To-Do")
+        try:
+            self.iconbitmap(resource_path("assets", "icon.ico"))
+        except tkinter.TclError:    # missing icon or a platform without .ico support
+            pass
         self.geometry("1180x720")
         self.minsize(960, 660)
         self._search_job = None
@@ -51,11 +58,18 @@ class MainWindow(ctk.CTk):
                                       on_select=controller.select_task)
         self.task_list.grid(row=2, column=0, sticky="nsew")
 
-        # the exams page sits on top of the task page when selected
-        self.exams = ExamsView(centre, on_add=controller.open_exam_dialog,
-                               on_delete=controller.delete_exam)
-        self.exams.grid(row=0, column=0, rowspan=3, sticky="nsew")
-        self.exams.grid_remove()
+        # the other pages sit on top of the task page when selected
+        self.pages = {
+            "exams": ExamsView(centre, on_add=controller.open_exam_dialog,
+                               on_delete=controller.delete_exam),
+            "stats": StatsView(centre),
+            "settings": SettingsView(centre, get=controller.settings.get,
+                                     on_change=controller.change_setting,
+                                     on_test_notification=controller.test_notification),
+        }
+        for page in self.pages.values():
+            page.grid(row=0, column=0, rowspan=3, sticky="nsew")
+            page.grid_remove()
 
         # --- right: detail panel ---
         self.detail = DetailPanel(self, on_save_notes=controller.save_notes,
@@ -157,27 +171,36 @@ class MainWindow(ctk.CTk):
 
     # ---------- rendering ----------
     def show(self, view, tasks, categories, subject_id, search, progress, subtask_counts,
-             selected_id) -> None:
-        self.exams.grid_remove()
+             selected_id, sort, streak) -> None:
+        self._hide_pages()
         by_id = {c.id: c for c in categories}
         subject = by_id[subject_id].name if subject_id in by_id else None
         title = VIEW_TITLES[view] + (f" · #{subject}" if subject else "")
         self.heading.configure(text=title)
         pending = sum(not t.is_done for t in tasks)
         noun = "task" if len(tasks) == 1 else "tasks"
-        self.subheading.configure(text=f"{len(tasks)} {noun} · {pending} pending")
+        fire = f" · 🔥 {streak}-day streak" if streak else ""
+        self.subheading.configure(text=f"{len(tasks)} {noun} · {pending} pending{fire}")
         self._show_progress(*progress)
         self.sidebar.set_active(view)
         self.sidebar.set_subjects(categories, subject_id)
         self.task_list.render(tasks, by_id, subtask_counts, selected_id,
-                              empty_message(view, subject, search.strip()))
+                              empty_message(view, subject, search.strip()),
+                              page_key=(view, subject_id, search, sort))
 
-    def show_exams(self, cards, categories, subject_id) -> None:
-        self.sidebar.set_active("exams")
+    def _hide_pages(self) -> None:
+        for page in self.pages.values():
+            page.grid_remove()
+
+    def show_page(self, name, categories, subject_id, *data) -> None:
+        """Show the exams, stats or settings page; `data` goes to its render()."""
+        self._hide_pages()
+        self.sidebar.set_active(name)
         self.sidebar.set_subjects(categories, subject_id)
-        self.exams.render(cards)
-        self.exams.grid()
-        self.exams.lift()
+        page = self.pages[name]
+        page.render(*data)
+        page.grid()
+        page.lift()
 
     def _show_progress(self, done: int, total: int) -> None:
         ratio = done / total if total else 0

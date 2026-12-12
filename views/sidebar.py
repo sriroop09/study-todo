@@ -1,11 +1,12 @@
 """Left sidebar: navigation views + subject list (click a subject to filter)."""
 import customtkinter as ctk
 
-from config.theme import C, PAD, RADIUS, font
+from config.theme import C, INK, PAD, RADIUS, font
 from views.hover import bind_hover, bind_tree
 
 NAV_ITEMS = [("today", "☀  Today"), ("upcoming", "📅  Upcoming"),
-             ("all", "📋  All"), ("completed", "✅  Done"), ("exams", "🎓  Exams")]
+             ("all", "📋  All"), ("completed", "✅  Done"), ("exams", "🎓  Exams"), ("stats", "📊  Stats"),
+             ("settings", "⚙  Settings")]
 
 
 class Sidebar(ctk.CTkFrame):
@@ -23,7 +24,7 @@ class Sidebar(ctk.CTkFrame):
 
         for key, label in NAV_ITEMS:
             btn = ctk.CTkButton(
-                self, text=label, anchor="w", height=36, corner_radius=RADIUS["button"],
+                self, text=label, anchor="w", height=34, corner_radius=RADIUS["button"],
                 font=font("body"), fg_color="transparent", text_color=C["text"],
                 hover_color=C["border"], command=lambda k=key: self.on_select_view(k))
             btn.pack(fill="x", padx=PAD["sm"], pady=2)
@@ -42,7 +43,7 @@ class Sidebar(ctk.CTkFrame):
 
     def set_active(self, view: str) -> None:
         for key, btn in self.nav_buttons.items():
-            btn.configure(fg_color=C["accent"] if key == view else "transparent")
+            btn.configure(fg_color=C["selected"] if key == view else "transparent")
 
     def set_subjects(self, categories, active_id: int | None) -> None:
         for child in self.subjects_frame.winfo_children():
@@ -54,16 +55,16 @@ class Sidebar(ctk.CTkFrame):
         base = cat.colour if active else C["sidebar"]
         row = ctk.CTkFrame(self.subjects_frame, fg_color=base, corner_radius=RADIUS["button"])
         row.pack(fill="x", pady=1)
-        ctk.CTkLabel(row, text="●", text_color=C["text"] if active else cat.colour,
+        ctk.CTkLabel(row, text="●", text_color=INK if active else cat.colour,
                      font=font("section"), width=18).pack(side="left", padx=(PAD["sm"], 0))
-        ctk.CTkLabel(row, text=cat.name, text_color=C["text"],
+        ctk.CTkLabel(row, text=cat.name, text_color=INK if active else C["text"],
                      font=font("body", "bold" if active else "normal")).pack(
             side="left", padx=PAD["xs"])
         slot = ctk.CTkFrame(row, fg_color="transparent", width=26, height=26)
         slot.pack(side="right", padx=PAD["xs"])
         slot.pack_propagate(False)
         remove = ctk.CTkButton(slot, text="✕", width=24, height=22, fg_color="transparent",
-                               hover_color=C["card"], text_color=C["text_2"],
+                               hover_color=C["card"], text_color=INK if active else C["text_2"],
                                command=lambda: self.on_delete_subject(cat.id))
         remove.pack()
 

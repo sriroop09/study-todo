@@ -23,9 +23,16 @@ class PomodoroTimer:
 
     def _reset(self) -> None:
         self.state, self.phase, self.task_id = "idle", "focus", None
-        self._left = self.lengths["focus"]
+        self._left = self._length = self.lengths["focus"]
         self._deadline = 0.0
         self._started_at = None
+
+    def set_lengths(self, focus_min: int, break_min: int) -> None:
+        """Applies from the next phase; an idle clock updates at once."""
+        self.lengths = {"focus": focus_min * 60, "break": break_min * 60}
+        if self.state == "idle":
+            self._left = self.lengths["focus"]
+        self.on_change()
 
     @property
     def remaining(self) -> int:
@@ -42,6 +49,7 @@ class PomodoroTimer:
         else:
             if self.state == "idle":
                 self.task_id = task_id
+                self._left = self._length = self.lengths["focus"]
                 self._started_at = datetime.now().strftime(DATE_FMT)
             self._run()
         self.on_change()
@@ -49,7 +57,7 @@ class PomodoroTimer:
     def stop(self) -> None:
         """Abandon the session, keeping any whole minutes of focus already done."""
         if self.state != "idle" and self.phase == "focus":
-            done = self.lengths["focus"] - self.remaining
+            done = self._length - self.remaining
             if done >= 60:
                 self.on_log(self.task_id, self._started_at, done // 60)
         self._stop_ticking()
@@ -74,7 +82,7 @@ class PomodoroTimer:
             return
         finished = self.phase
         if finished == "focus":
-            self.on_log(self.task_id, self._started_at, self.lengths["focus"] // 60)
+            self.on_log(self.task_id, self._started_at, self._length // 60)
             self.phase, self._left = "break", self.lengths["break"]
             self._run()                     # the break starts by itself
         else:

@@ -136,5 +136,10 @@ def main():
     print("All day 3 tests passed")
 
 
+def test_day3():
+    """pytest entry point."""
+    main()
+
+
 if __name__ == "__main__":
     main()

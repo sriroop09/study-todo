@@ -4,7 +4,7 @@ from datetime import datetime
 import customtkinter as ctk
 from tkcalendar import DateEntry
 
-from config.theme import C, FONT, PAD, RADIUS, SIZES, font
+from config.theme import C, FONT, INK, PAD, RADIUS, SIZES, font, resolve
 
 NO_SUBJECT = "— none —"
 
@@ -38,23 +38,24 @@ class ExamsView(ctk.CTkFrame):
 
     def _card(self, data: dict) -> ctk.CTkFrame:
         past = data["urgency"] == "past"
+        ink = C["text_2"] if past else INK
         card = ctk.CTkFrame(self.rows, corner_radius=RADIUS["card"],
                             fg_color=C["border"] if past else C[data["urgency"]])
         card.grid_columnconfigure(0, weight=1)
         ctk.CTkLabel(card, text=data["title"], font=font("section", "bold"), anchor="w",
-                     text_color=C["text_2"] if past else C["text"], wraplength=300,
+                     text_color=ink, wraplength=300,
                      justify="left").grid(row=0, column=0, sticky="w", padx=PAD["lg"],
                                           pady=(PAD["md"], 0))
         date_text = f"{datetime.strptime(data['date'], '%Y-%m-%d'):%a, %d %b %Y}"
         if data["subject"]:
             date_text = f"#{data['subject'].name}  ·  {date_text}"
-        ctk.CTkLabel(card, text=date_text, font=font("caption"), text_color=C["text"]).grid(
+        ctk.CTkLabel(card, text=date_text, font=font("caption"), text_color=ink).grid(
             row=1, column=0, sticky="w", padx=PAD["lg"], pady=(0, PAD["md"]))
         ctk.CTkLabel(card, text=data["countdown"], font=font("section", "bold"),
-                     text_color=C["text_2"] if past else C["text"]).grid(
+                     text_color=ink).grid(
             row=0, column=1, rowspan=2, padx=PAD["md"])
         ctk.CTkButton(card, text="✕", width=28, height=28, fg_color="transparent",
-                      hover_color=C["card"], text_color=C["text"],
+                      hover_color=C["card"] if past else "#FFFFFF", text_color=ink,
                       command=lambda: self.on_delete(data["id"])).grid(
             row=0, column=2, rowspan=2, padx=(0, PAD["md"]))
         return card
@@ -85,8 +86,9 @@ class ExamDialog(ctk.CTkToplevel):
         self.subject.pack(fill="x", pady=PAD["md"])
         self.date_entry = DateEntry(
             body, date_pattern="yyyy-mm-dd", font=(FONT, SIZES["body"]),
-            background=C["accent"], foreground="white", headersbackground=C["sidebar"],
-            selectbackground=C["accent_hover"], borderwidth=0, firstweekday="monday")
+            background=resolve(C["accent"]), foreground="white",
+            headersbackground=resolve(C["sidebar"]), headersforeground=resolve(C["text"]),
+            selectbackground=resolve(C["accent_hover"]), borderwidth=0, firstweekday="monday")
         self.date_entry.pack(fill="x", ipady=3)
         self.error = ctk.CTkLabel(body, text="", text_color=C["overdue_text"], font=font("caption"))
         self.error.pack(fill="x")

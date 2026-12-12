@@ -1,10 +1,16 @@
 """Glue between views and services: handles UI events and refreshes the view."""
 import sqlite3
+from datetime import date
 from tkinter import messagebox
+
+import customtkinter as ctk
 
 from services.exam_service import ExamService, countdown, days_left, urgency
 from services.notifier import notify
 from services.parser_service import parse
+from services.reminder_service import ReminderService
+from services.settings_service import SettingsService
+from services.stats_service import StatsService
 from services.task_service import TaskService
 from services.timer_service import PomodoroTimer
 from views.exams_view import ExamDialog
@@ -12,12 +18,21 @@ from views.subject_dialog import SubjectDialog
 from views.task_dialog import TaskDialog
 
 UNDO_LIMIT = 20
+PAGES = ("exams", "stats", "settings")      # everything that isn't a task list
+FIRST_CHECK_MS = 3000
+CHECK_MS = 60_000
 
 
 class AppController:
-    def __init__(self, task_service: TaskService, exam_service: ExamService):
+    def __init__(self, task_service: TaskService, exam_service: ExamService,
+                 settings: SettingsService, stats: StatsService, reminders: ReminderService):
         self.tasks = task_service
         self.exams = exam_service
+        self.settings = settings
+        self.stats = stats
+        self.reminders = reminders
+        self._check_job = None
+        self._seen = None           # (day, overdue ids) last drawn
         self.view = None            # MainWindow, attached after construction
         self.timer = None
         self.current_view = "all"
@@ -30,19 +45,27 @@ class AppController:
     def attach(self, view) -> None:
         self.view = view
         self.timer = PomodoroTimer(view.after, view.after_cancel, on_log=self._log_focus,
-                                   on_change=self._show_timer, on_phase_end=self._phase_ended)
+                                   on_change=self._show_timer, on_phase_end=self._phase_ended,
+                                   focus_min=self.settings.get("focus_min"),
+                                   break_min=self.settings.get("break_min"))
         self.refresh()
+        self._seen = self._time_state()
+        self._check_job = view.after(FIRST_CHECK_MS, self._minute_check)
 
     def refresh(self) -> None:
         self.view.detail.flush()    # save pending notes before re-reading data
         categories = self.tasks.categories()
-        if self.current_view == "exams":
-            self.view.show_exams(self._exam_cards(categories), categories, self.subject_id)
+        if self.current_view in PAGES:
+            data = {"exams": lambda: [self._exam_cards(categories)],
+                    "stats": lambda: [self.stats.summary()],
+                    "settings": lambda: []}[self.current_view]()
+            self.view.show_page(self.current_view, categories, self.subject_id, *data)
         else:
             tasks = self.tasks.query(self.current_view, self.subject_id, self.search, self.sort)
             self.view.show(
                 self.current_view, tasks, categories, self.subject_id, self.search,
-                self.tasks.today_progress(), self.tasks.subtask_counts(), self.selected_id)
+                self.tasks.today_progress(), self.tasks.subtask_counts(), self.selected_id,
+                self.sort, self.stats.streak())
         self._show_detail()
 
     def _show_detail(self) -> None:
@@ -61,6 +84,8 @@ class AppController:
     def close(self) -> None:
         self.view.detail.flush()
         self.timer.stop()           # keeps the focus minutes done so far
+        if self._check_job:
+            self.view.after_cancel(self._check_job)
         self.view.destroy()
 
     # ---------- navigation ----------
@@ -70,7 +95,7 @@ class AppController:
 
     def toggle_subject(self, cat_id: int) -> None:
         self.subject_id = None if self.subject_id == cat_id else cat_id
-        if self.current_view == "exams":
+        if self.current_view in PAGES:
             self.current_view = "all"
         self.refresh()
 
@@ -84,7 +109,7 @@ class AppController:
         self.refresh()
 
     def _ensure_task_page(self) -> None:
-        if self.current_view == "exams":
+        if self.current_view in PAGES:
             self.set_view("all")
 
     def focus_quick_add(self) -> None:
@@ -207,12 +232,12 @@ class AppController:
         self.refresh()
 
     def toggle_selected(self) -> None:
-        if self.current_view != "exams" and self.selected_id in self.view.task_list.cards:
+        if self.current_view not in PAGES and self.selected_id in self.view.task_list.cards:
             self.toggle_task(self.selected_id)
 
     def delete_selected(self) -> None:
         # only a card you can see can be deleted from the keyboard
-        if self.current_view != "exams" and self.selected_id in self.view.task_list.cards:
+        if self.current_view not in PAGES and self.selected_id in self.view.task_list.cards:
             self.delete_task(self.selected_id)
 
     # ---------- detail panel ----------
@@ -256,12 +281,47 @@ class AppController:
     def _phase_ended(self, phase: str) -> None:
         message = ("Focus session saved. Take a break ☕" if phase == "focus"
                    else "Break over. Ready for another round? 🍅")
-        self.view.bell()
-        notify("Study To-Do", message)
+        self._alert(message)
         self.view.toast.show(message)
         # redraw the focused-minutes total, but never pull the cursor out of a text field
         if not self.view.typing():
             self.refresh()
+
+    # ---------- reminders ----------
+    def _alert(self, message: str) -> None:
+        if self.settings.get("sound"):
+            self.view.bell()
+        notify("Study To-Do", message)
+
+    def _time_state(self) -> tuple:
+        overdue = frozenset(t.id for t in self.tasks.list_view("all") if t.is_overdue())
+        return date.today(), overdue
+
+    def _minute_check(self) -> None:
+        self._check_job = self.view.after(CHECK_MS, self._minute_check)
+        if self.settings.get("reminders"):
+            due = self.reminders.check(lead_min=self.settings.get("remind_before"))
+            if due:
+                message = self.reminders.message(due)
+                self._alert(message)
+                self.view.toast.show(f"⏰ {short(message, 70)}")
+        # redraw when midnight passes or something becomes overdue, unless mid-typing
+        state = self._time_state()
+        if state != self._seen and not self.view.typing():
+            self._seen = state
+            self.refresh()
+
+    # ---------- settings ----------
+    def change_setting(self, key: str, value) -> None:
+        self.settings.set(key, value)
+        if key == "appearance":
+            ctk.set_appearance_mode(value)
+        elif key in ("focus_min", "break_min"):
+            self.timer.set_lengths(self.settings.get("focus_min"), self.settings.get("break_min"))
+
+    def test_notification(self) -> None:
+        self._alert("Notifications are working 🌸")
+        self.view.toast.show("Sent. Look for a popup near the clock")
 
     # ---------- exams ----------
     def _exam_cards(self, categories) -> list[dict]:

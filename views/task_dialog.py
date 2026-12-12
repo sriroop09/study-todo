@@ -4,7 +4,7 @@ from datetime import datetime
 import customtkinter as ctk
 from tkcalendar import DateEntry
 
-from config.theme import C, DATE_FMT, FONT, PAD, PRIORITIES, RADIUS, SIZES, font
+from config.theme import C, DATE_FMT, FONT, PAD, PRIORITIES, RADIUS, SIZES, font, resolve
 
 NO_SUBJECT = "— none —"
 REPEATS = {"Never": None, "Daily": "daily", "Weekly": "weekly"}
@@ -52,7 +52,7 @@ class TaskDialog(ctk.CTkToplevel):
         ctk.CTkLabel(body, text="PRIORITY", **label_style).pack(fill="x")
         self.priority = ctk.CTkSegmentedButton(
             body, values=[p.capitalize() for p in PRIORITIES], font=font("body"),
-            selected_color=C["accent"], selected_hover_color=C["accent_hover"],
+            selected_color=C["selected"], selected_hover_color=C["selected"],
             unselected_color=C["card"], unselected_hover_color=C["border"],
             text_color=C["text"], fg_color=C["border"])
         self.priority.pack(fill="x", pady=(2, PAD["md"]))
@@ -66,8 +66,9 @@ class TaskDialog(ctk.CTkToplevel):
                         border_color=C["accent"], command=self._toggle_due).pack(side="left")
         self.date_entry = DateEntry(
             due_row, date_pattern="yyyy-mm-dd", width=11, font=(FONT, SIZES["body"]),
-            background=C["accent"], foreground="white", headersbackground=C["sidebar"],
-            selectbackground=C["accent_hover"], borderwidth=0, firstweekday="monday")
+            background=resolve(C["accent"]), foreground="white",
+            headersbackground=resolve(C["sidebar"]), headersforeground=resolve(C["text"]),
+            selectbackground=resolve(C["accent_hover"]), borderwidth=0, firstweekday="monday")
         self.date_entry.pack(side="left", padx=PAD["sm"], ipady=3)
         menu_style = dict(width=64, fg_color=C["card"], button_color=C["accent"],
                           button_hover_color=C["accent_hover"], text_color=C["text"],
@@ -81,7 +82,7 @@ class TaskDialog(ctk.CTkToplevel):
         ctk.CTkLabel(body, text="REPEAT", **label_style).pack(fill="x")
         self.repeat = ctk.CTkSegmentedButton(
             body, values=list(REPEATS), font=font("body"),
-            selected_color=C["accent"], selected_hover_color=C["accent_hover"],
+            selected_color=C["selected"], selected_hover_color=C["selected"],
             unselected_color=C["card"], unselected_hover_color=C["border"],
             text_color=C["text"], fg_color=C["border"])
         self.repeat.pack(fill="x", pady=(2, PAD["xs"]))

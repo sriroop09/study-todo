@@ -99,6 +99,38 @@ class Repository:
             self.conn.execute("UPDATE tasks SET actual_minutes = actual_minutes + ? WHERE id = ?",
                               (minutes, task_id))
 
+    # ---------- settings ----------
+    def get_setting(self, key: str) -> Optional[str]:
+        row = self.conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self.conn:
+            self.conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+                              (key, value))
+
+    # ---------- stats ----------
+    def completed_per_day(self) -> dict[str, int]:
+        """{"YYYY-MM-DD": tasks completed that day}, subtasks excluded."""
+        rows = self.conn.execute(
+            "SELECT substr(completed_at, 1, 10), COUNT(*) FROM tasks WHERE status = 'done'"
+            " AND parent_id IS NULL AND completed_at IS NOT NULL GROUP BY 1")
+        return dict(rows.fetchall())
+
+    def task_totals(self) -> tuple[int, int]:
+        """(done, total) over all top-level tasks."""
+        row = self.conn.execute("SELECT COALESCE(SUM(status = 'done'), 0), COUNT(*) FROM tasks"
+                                " WHERE parent_id IS NULL").fetchone()
+        return row[0], row[1]
+
+    def focus_by_subject(self, since: str) -> list[tuple[str, int]]:
+        rows = self.conn.execute(
+            "SELECT COALESCE(c.name, 'No subject'), SUM(f.duration_min) AS minutes"
+            " FROM focus_sessions f LEFT JOIN tasks t ON t.id = f.task_id"
+            " LEFT JOIN categories c ON c.id = t.category_id"
+            " WHERE f.started_at >= ? GROUP BY c.id ORDER BY minutes DESC", (since,))
+        return [(r[0], r[1]) for r in rows]
+
     # ---------- exams ----------
     def add_exam(self, exam: Exam) -> int:
         cur = self.conn.execute(

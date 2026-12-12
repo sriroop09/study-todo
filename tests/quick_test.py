@@ -97,5 +97,10 @@ def main():
     print("All quick tests passed")
 
 
+def test_core():
+    """pytest entry point."""
+    main()
+
+
 if __name__ == "__main__":
     main()
