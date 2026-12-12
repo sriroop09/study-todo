@@ -40,6 +40,18 @@ class Repository:
                 " created_at DESC, id DESC")
         return [Task.from_row(r) for r in self.conn.execute(sql, args)]
 
+    def list_subtasks(self, parent_id: int) -> list[Task]:
+        rows = self.conn.execute("SELECT * FROM tasks WHERE parent_id = ? ORDER BY position, id",
+                                 (parent_id,))
+        return [Task.from_row(r) for r in rows]
+
+    def subtask_counts(self) -> dict[int, tuple[int, int]]:
+        """{parent_id: (done, total)} for every task that has subtasks."""
+        rows = self.conn.execute(
+            "SELECT parent_id, SUM(status = 'done'), COUNT(*) FROM tasks"
+            " WHERE parent_id IS NOT NULL GROUP BY parent_id")
+        return {r[0]: (r[1], r[2]) for r in rows}
+
     def update_task(self, task: Task) -> None:
         if task.id is None:
             raise ValueError("Task has no id")

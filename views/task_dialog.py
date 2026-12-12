@@ -14,7 +14,7 @@ MINUTES = ["00", "15", "30", "45", "59"]
 class TaskDialog(ctk.CTkToplevel):
     """Calls on_save(dict) with keys title, notes, category_id, priority, due_date."""
 
-    def __init__(self, master, categories, on_save, task=None):
+    def __init__(self, master, categories, on_save, task=None, default_category_id=None):
         super().__init__(master, fg_color=C["bg"])
         self.title("Edit task" if task else "New task")
         self.geometry("440x560")
@@ -89,7 +89,7 @@ class TaskDialog(ctk.CTkToplevel):
                       fg_color="transparent", hover_color=C["border"], text_color=C["text_2"],
                       font=font("body"), command=self.destroy).pack(side="right", padx=PAD["sm"])
 
-        self._load(task, categories)
+        self._load(task, categories, default_category_id)
         self.bind("<Return>", lambda e: self._save() if e.widget != self.notes_box._textbox else None)
         self.bind("<Escape>", lambda e: self.destroy())
         # CTkToplevel can open behind the main window on Windows; lift + grab after it maps
@@ -100,7 +100,7 @@ class TaskDialog(ctk.CTkToplevel):
         self.grab_set()
         self.title_entry.focus_set()
 
-    def _load(self, task, categories):
+    def _load(self, task, categories, default_category_id):
         name_by_id = {c.id: c.name for c in categories}
         if task:
             self.title_entry.insert(0, task.title)
@@ -114,7 +114,7 @@ class TaskDialog(ctk.CTkToplevel):
             else:
                 self.has_due.set(False)
         else:
-            self.subject.set(NO_SUBJECT)
+            self.subject.set(name_by_id.get(default_category_id, NO_SUBJECT))
             self.priority.set("Medium")
             self.date_entry.set_date(datetime.now().date())
             self.hour.set("23")

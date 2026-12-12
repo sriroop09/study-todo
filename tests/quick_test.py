@@ -54,7 +54,47 @@ def main():
         else:
             raise AssertionError(f"expected ValueError for {bad}")
 
-    print("All quick tests passed ✅")
+    # --- Day 2: subjects, search, sort, progress, subtasks ---
+    assert [t.title for t in svc.query(category_id=os_id, now=now)] == ["OS assignment"]
+    assert [t.title for t in svc.query(search="PAGES", now=now)] == ["Read chapter 4"]
+    assert [t.title for t in svc.query(search="os", now=now)] == ["OS assignment"]
+    assert [t.title for t in svc.query(sort="priority", now=now)] == [
+        "OS assignment", "DSA sheet", "Read chapter 4"]
+    assert [t.title for t in svc.query(sort="created", now=now)][0] == "Read chapter 4"
+
+    late = svc.add("Late lab", due_date=fmt(now - timedelta(days=2)))
+    assert svc.today_progress(now) == (0, 2)
+    svc.toggle(late.id, now)
+    assert svc.today_progress(now) == (1, 2)   # finishing an overdue task counts today
+    assert svc.query("today", now=now)[-1].title == "Late lab"
+
+    q1 = svc.add_subtask(a.id, "Q1")
+    svc.add_subtask(a.id, "Q2")
+    svc.toggle(q1.id, now)
+    assert svc.subtask_counts()[a.id] == (1, 2)
+    assert all(t.parent_id is None for t in svc.query(now=now))
+    try:
+        svc.add_subtask(q1.id, "nested")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("nested subtask allowed")
+    svc.delete(a.id)
+    assert svc.get(q1.id) is None   # cascade
+
+    maths = svc.add_category("Maths", "#D7C6F2")
+    for dup in ("Maths", "maths"):
+        try:
+            svc.add_category(dup, "#D7C6F2")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("duplicate subject allowed")
+    m = svc.add("Integrals", category_id=maths.id)
+    svc.delete_category(maths.id)
+    assert svc.get(m.id).category_id is None
+
+    print("All quick tests passed")
 
 
 if __name__ == "__main__":
