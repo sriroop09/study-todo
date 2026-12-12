@@ -1,0 +1,83 @@
+"""All SQL lives here. No widgets, no business rules."""
+import sqlite3
+from dataclasses import asdict
+from typing import Optional
+
+from database.models import Category, Task
+
+_TASK_COLS = ("title", "notes", "category_id", "priority", "due_date", "status",
+              "parent_id", "recurrence", "est_minutes", "actual_minutes", "position",
+              "completed_at")
+
+
+class Repository:
+    def __init__(self, conn: sqlite3.Connection):
+        self.conn = conn
+
+    # ---------- tasks ----------
+    def add_task(self, task: Task) -> int:
+        data = {k: v for k, v in asdict(task).items() if k in _TASK_COLS}
+        cols = ", ".join(data)
+        marks = ", ".join("?" for _ in data)
+        cur = self.conn.execute(f"INSERT INTO tasks ({cols}) VALUES ({marks})", tuple(data.values()))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def get_task(self, task_id: int) -> Optional[Task]:
+        row = self.conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        return Task.from_row(row) if row else None
+
+    def list_tasks(self, status: Optional[str] = None, top_level_only: bool = True) -> list[Task]:
+        sql = "SELECT * FROM tasks WHERE 1=1"
+        args: list = []
+        if status:
+            sql += " AND status = ?"
+            args.append(status)
+        if top_level_only:
+            sql += " AND parent_id IS NULL"
+        # pending first, then by due date (NULLs last), then newest first
+        sql += (" ORDER BY status = 'done', due_date IS NULL, due_date,"
+                " created_at DESC, id DESC")
+        return [Task.from_row(r) for r in self.conn.execute(sql, args)]
+
+    def update_task(self, task: Task) -> None:
+        if task.id is None:
+            raise ValueError("Task has no id")
+        data = {k: v for k, v in asdict(task).items() if k in _TASK_COLS}
+        sets = ", ".join(f"{k} = ?" for k in data)
+        self.conn.execute(f"UPDATE tasks SET {sets} WHERE id = ?", (*data.values(), task.id))
+        self.conn.commit()
+
+    def update_status(self, task_id: int, status: str, completed_at: Optional[str]) -> None:
+        self.conn.execute("UPDATE tasks SET status = ?, completed_at = ? WHERE id = ?",
+                          (status, completed_at, task_id))
+        self.conn.commit()
+
+    def delete_task(self, task_id: int) -> None:
+        self.conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        self.conn.commit()
+
+    # ---------- categories ----------
+    def add_category(self, cat: Category) -> int:
+        cur = self.conn.execute("INSERT INTO categories (name, colour, icon) VALUES (?, ?, ?)",
+                                (cat.name, cat.colour, cat.icon))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def get_category(self, cat_id: int) -> Optional[Category]:
+        row = self.conn.execute("SELECT * FROM categories WHERE id = ?", (cat_id,)).fetchone()
+        return Category.from_row(row) if row else None
+
+    def list_categories(self) -> list[Category]:
+        rows = self.conn.execute("SELECT * FROM categories ORDER BY name COLLATE NOCASE")
+        return [Category.from_row(r) for r in rows]
+
+    def update_category(self, cat: Category) -> None:
+        self.conn.execute("UPDATE categories SET name = ?, colour = ?, icon = ? WHERE id = ?",
+                          (cat.name, cat.colour, cat.icon, cat.id))
+        self.conn.commit()
+
+    def delete_category(self, cat_id: int) -> None:
+        # tasks.category_id is ON DELETE SET NULL, so tasks survive
+        self.conn.execute("DELETE FROM categories WHERE id = ?", (cat_id,))
+        self.conn.commit()
