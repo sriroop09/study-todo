@@ -1,10 +1,15 @@
 """Main window: sidebar | task list | detail panel."""
+import tkinter
+
 import customtkinter as ctk
 
 from config.theme import C, PAD, RADIUS, font
 from views.detail_panel import DetailPanel
+from views.exams_view import ExamsView
+from views.quick_add import QuickAdd
 from views.sidebar import Sidebar
 from views.task_list_view import TaskListView, empty_message
+from views.toast import Toast
 
 VIEW_TITLES = {"today": "Today", "upcoming": "Upcoming", "all": "All tasks", "completed": "Completed"}
 SORT_LABELS = {"Due date": "due", "Priority": "priority", "Newest": "created"}
@@ -17,7 +22,7 @@ class MainWindow(ctk.CTk):
         self.controller = controller
         self.title("Study To-Do")
         self.geometry("1180x720")
-        self.minsize(960, 560)
+        self.minsize(960, 660)
         self._search_job = None
 
         self.grid_columnconfigure(1, weight=1)
@@ -34,29 +39,40 @@ class MainWindow(ctk.CTk):
         centre = ctk.CTkFrame(self, fg_color="transparent")
         centre.grid(row=0, column=1, sticky="nsew", padx=PAD["lg"], pady=PAD["xl"])
         centre.grid_columnconfigure(0, weight=1)
-        centre.grid_rowconfigure(1, weight=1)
-        self._build_header(centre)
+        centre.grid_rowconfigure(2, weight=1)
+        self.quick_add = QuickAdd(centre, on_preview=controller.preview_quick_add,
+                                  on_submit=controller.quick_add)
+        self.quick_add.grid(row=0, column=0, sticky="ew", pady=(0, PAD["md"]))
+        self.header = self._build_header(centre)
 
         self.task_list = TaskListView(centre, on_toggle=controller.toggle_task,
                                       on_edit=controller.open_edit_dialog,
                                       on_delete=controller.delete_task,
                                       on_select=controller.select_task)
-        self.task_list.grid(row=1, column=0, sticky="nsew")
+        self.task_list.grid(row=2, column=0, sticky="nsew")
+
+        # the exams page sits on top of the task page when selected
+        self.exams = ExamsView(centre, on_add=controller.open_exam_dialog,
+                               on_delete=controller.delete_exam)
+        self.exams.grid(row=0, column=0, rowspan=3, sticky="nsew")
+        self.exams.grid_remove()
 
         # --- right: detail panel ---
         self.detail = DetailPanel(self, on_save_notes=controller.save_notes,
                                   on_add_subtask=controller.add_subtask,
                                   on_toggle_subtask=controller.toggle_subtask,
-                                  on_delete_subtask=controller.delete_subtask)
+                                  on_delete_subtask=controller.delete_subtask,
+                                  on_timer_toggle=controller.toggle_timer,
+                                  on_timer_stop=controller.stop_timer)
         self.detail.grid(row=0, column=2, sticky="nse", padx=(0, PAD["lg"]), pady=PAD["xl"])
 
-        self.bind("<Control-n>", lambda e: controller.open_add_dialog())
-        self.bind("<Control-f>", lambda e: self.search_entry.focus_set())
+        self.toast = Toast(self)
+        self._bind_shortcuts()
         self.protocol("WM_DELETE_WINDOW", controller.close)
 
     def _build_header(self, centre) -> None:
         header = ctk.CTkFrame(centre, fg_color="transparent")
-        header.grid(row=0, column=0, sticky="ew", pady=(0, PAD["md"]))
+        header.grid(row=1, column=0, sticky="ew", pady=(0, PAD["md"]))
         header.grid_columnconfigure(0, weight=1)
 
         self.heading = ctk.CTkLabel(header, text="", font=font("title", "bold"), text_color=C["text"])
@@ -97,6 +113,36 @@ class MainWindow(ctk.CTk):
             button_color=C["accent"], button_hover_color=C["accent_hover"],
             text_color=C["text"], corner_radius=RADIUS["input"], font=font("body"),
             command=lambda label: self.controller.set_sort(SORT_LABELS[label])).grid(row=0, column=1)
+        return header
+
+    # ---------- keyboard ----------
+    def typing(self) -> bool:
+        """True while a text field has the keyboard, so plain keys belong to it."""
+        try:
+            return isinstance(self.focus_get(), (tkinter.Entry, tkinter.Text))
+        except KeyError:        # focus is inside a popdown menu
+            return False
+
+    def _bind_shortcuts(self) -> None:
+        ctl = self.controller
+
+        def anywhere(action):
+            return lambda event: action()
+
+        def unless_typing(action):
+            return lambda event: None if self.typing() else action()
+
+        for key, action in (("n", ctl.focus_quick_add), ("f", ctl.focus_search),
+                            ("p", ctl.toggle_timer)):
+            self.bind(f"<Control-{key}>", anywhere(action))
+            self.bind(f"<Control-{key.upper()}>", anywhere(action))     # Caps Lock
+        for number, view in (("1", "today"), ("2", "upcoming"), ("3", "all")):
+            self.bind(f"<Control-Key-{number}>", anywhere(lambda v=view: ctl.set_view(v)))
+        self.bind("<Control-z>", unless_typing(ctl.undo))
+        self.bind("<Control-Z>", unless_typing(ctl.undo))
+        self.bind("<space>", unless_typing(ctl.toggle_selected))
+        self.bind("<Delete>", unless_typing(ctl.delete_selected))
+        self.bind("<Escape>", lambda e: self.focus_set())
 
     # ---------- search ----------
     def _on_search_key(self, _event=None):
@@ -112,6 +158,7 @@ class MainWindow(ctk.CTk):
     # ---------- rendering ----------
     def show(self, view, tasks, categories, subject_id, search, progress, subtask_counts,
              selected_id) -> None:
+        self.exams.grid_remove()
         by_id = {c.id: c for c in categories}
         subject = by_id[subject_id].name if subject_id in by_id else None
         title = VIEW_TITLES[view] + (f" · #{subject}" if subject else "")
@@ -124,6 +171,13 @@ class MainWindow(ctk.CTk):
         self.sidebar.set_subjects(categories, subject_id)
         self.task_list.render(tasks, by_id, subtask_counts, selected_id,
                               empty_message(view, subject, search.strip()))
+
+    def show_exams(self, cards, categories, subject_id) -> None:
+        self.sidebar.set_active("exams")
+        self.sidebar.set_subjects(categories, subject_id)
+        self.exams.render(cards)
+        self.exams.grid()
+        self.exams.lift()
 
     def _show_progress(self, done: int, total: int) -> None:
         ratio = done / total if total else 0

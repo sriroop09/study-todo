@@ -4,13 +4,15 @@ from datetime import datetime
 import customtkinter as ctk
 
 from config.theme import C, PAD, RADIUS, font
+from views.pomodoro_widget import PomodoroWidget
 from views.task_card import format_due
 
 AUTOSAVE_MS = 800
 
 
 class DetailPanel(ctk.CTkFrame):
-    def __init__(self, master, on_save_notes, on_add_subtask, on_toggle_subtask, on_delete_subtask):
+    def __init__(self, master, on_save_notes, on_add_subtask, on_toggle_subtask, on_delete_subtask,
+                 on_timer_toggle, on_timer_stop):
         super().__init__(master, fg_color=C["card"], corner_radius=RADIUS["card"],
                          border_width=1, border_color=C["border"], width=280)
         self.grid_propagate(False)
@@ -24,6 +26,11 @@ class DetailPanel(ctk.CTkFrame):
         self.sub_entry = None
         self._saved_notes = ""
         self._save_job = None
+        # packed first so it keeps its place however long the task details get
+        self.pomodoro = PomodoroWidget(self, on_timer_toggle, on_timer_stop)
+        self.pomodoro.pack(side="bottom", fill="x", padx=PAD["md"], pady=PAD["md"])
+        self.content = ctk.CTkFrame(self, fg_color="transparent")
+        self.content.pack(fill="both", expand=True, padx=2, pady=(2, 0))
 
     def show(self, task, category=None, subtasks=()) -> None:
         """Rebuild for `task` (None shows the placeholder). Call flush() before reading data."""
@@ -31,25 +38,29 @@ class DetailPanel(ctk.CTkFrame):
         if task and task.id == self.task_id and self.sub_entry:
             draft = self.sub_entry.get()
         self._cancel_save()
-        for child in self.winfo_children():
+        for child in self.content.winfo_children():
             child.destroy()
         self.notes_box = self.sub_entry = None
         self.task_id = task.id if task else None
 
         if not task:
-            ctk.CTkLabel(self, text="Select a task\nto see details 🌷", font=font("body"),
+            ctk.CTkLabel(self.content, text="Select a task\nto see details 🌷", font=font("body"),
                          text_color=C["text_2"], justify="center").place(
                 relx=0.5, rely=0.5, anchor="center")
             return
 
-        body = ctk.CTkFrame(self, fg_color="transparent")
-        body.pack(fill="both", expand=True, padx=PAD["md"], pady=PAD["md"])
+        body = ctk.CTkFrame(self.content, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=PAD["md"], pady=(PAD["md"], 0))
         heading = dict(font=font("caption", "bold"), text_color=C["text_2"], anchor="w")
 
         ctk.CTkLabel(body, text=task.title, font=font("section", "bold"), text_color=C["text"],
                      anchor="w", justify="left", wraplength=240).pack(fill="x")
         meta = [f"#{category.name}"] if category else []
         meta.append(f"{task.priority.capitalize()} priority")
+        if task.recurrence:
+            meta.append(f"🔁 {task.recurrence}")
+        if task.actual_minutes:
+            meta.append(f"🍅 {task.actual_minutes} min")
         ctk.CTkLabel(body, text=" · ".join(meta), font=font("caption"),
                      text_color=C["text_2"], anchor="w").pack(fill="x")
         if task.due_dt:
@@ -60,7 +71,7 @@ class DetailPanel(ctk.CTkFrame):
 
         ctk.CTkLabel(body, text="NOTES", **heading).pack(fill="x", pady=(PAD["md"], 2))
         self.notes_box = ctk.CTkTextbox(
-            body, height=120, corner_radius=RADIUS["input"], border_width=1,
+            body, height=80, corner_radius=RADIUS["input"], border_width=1,
             border_color=C["border"], fg_color=C["bg"], text_color=C["text"],
             font=font("body"), wrap="word")
         self.notes_box.pack(fill="x")
@@ -83,7 +94,7 @@ class DetailPanel(ctk.CTkFrame):
             self.sub_entry.insert(0, draft)
         self.sub_entry.bind("<Return>", lambda e: self._add_subtask())
 
-        rows = ctk.CTkScrollableFrame(body, fg_color="transparent", height=60,
+        rows = ctk.CTkScrollableFrame(body, fg_color="transparent", height=40,
                                       scrollbar_button_color=C["border"],
                                       scrollbar_button_hover_color=C["accent"])
         rows.pack(fill="both", expand=True)

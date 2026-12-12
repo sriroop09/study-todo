@@ -1,31 +1,48 @@
 """Glue between views and services: handles UI events and refreshes the view."""
+import sqlite3
 from tkinter import messagebox
 
+from services.exam_service import ExamService, countdown, days_left, urgency
+from services.notifier import notify
+from services.parser_service import parse
 from services.task_service import TaskService
+from services.timer_service import PomodoroTimer
+from views.exams_view import ExamDialog
 from views.subject_dialog import SubjectDialog
 from views.task_dialog import TaskDialog
 
+UNDO_LIMIT = 20
+
 
 class AppController:
-    def __init__(self, task_service: TaskService):
+    def __init__(self, task_service: TaskService, exam_service: ExamService):
         self.tasks = task_service
+        self.exams = exam_service
         self.view = None            # MainWindow, attached after construction
+        self.timer = None
         self.current_view = "all"
         self.subject_id = None      # sidebar filter
         self.search = ""
         self.sort = "due"
         self.selected_id = None     # task shown in the detail panel
+        self._undo = []             # callables, newest last
 
     def attach(self, view) -> None:
         self.view = view
+        self.timer = PomodoroTimer(view.after, view.after_cancel, on_log=self._log_focus,
+                                   on_change=self._show_timer, on_phase_end=self._phase_ended)
         self.refresh()
 
     def refresh(self) -> None:
         self.view.detail.flush()    # save pending notes before re-reading data
-        tasks = self.tasks.query(self.current_view, self.subject_id, self.search, self.sort)
-        self.view.show(
-            self.current_view, tasks, self.tasks.categories(), self.subject_id, self.search,
-            self.tasks.today_progress(), self.tasks.subtask_counts(), self.selected_id)
+        categories = self.tasks.categories()
+        if self.current_view == "exams":
+            self.view.show_exams(self._exam_cards(categories), categories, self.subject_id)
+        else:
+            tasks = self.tasks.query(self.current_view, self.subject_id, self.search, self.sort)
+            self.view.show(
+                self.current_view, tasks, categories, self.subject_id, self.search,
+                self.tasks.today_progress(), self.tasks.subtask_counts(), self.selected_id)
         self._show_detail()
 
     def _show_detail(self) -> None:
@@ -33,12 +50,17 @@ class AppController:
         if task is None:
             self.selected_id = None
             self.view.detail.show(None)
-            return
-        category = next((c for c in self.tasks.categories() if c.id == task.category_id), None)
-        self.view.detail.show(task, category, self.tasks.subtasks(task.id))
+        else:
+            category = next((c for c in self.tasks.categories() if c.id == task.category_id), None)
+            self.view.detail.show(task, category, self.tasks.subtasks(task.id))
+        self._show_timer()
+        exam = self.exams.next_exam()
+        self.view.detail.pomodoro.set_exam(
+            f"🎓 {exam.title} {countdown(days_left(exam))}" if exam else "")
 
     def close(self) -> None:
         self.view.detail.flush()
+        self.timer.stop()           # keeps the focus minutes done so far
         self.view.destroy()
 
     # ---------- navigation ----------
@@ -48,6 +70,8 @@ class AppController:
 
     def toggle_subject(self, cat_id: int) -> None:
         self.subject_id = None if self.subject_id == cat_id else cat_id
+        if self.current_view == "exams":
+            self.current_view = "all"
         self.refresh()
 
     def set_search(self, text: str) -> None:
@@ -59,13 +83,66 @@ class AppController:
         self.sort = sort
         self.refresh()
 
+    def _ensure_task_page(self) -> None:
+        if self.current_view == "exams":
+            self.set_view("all")
+
+    def focus_quick_add(self) -> None:
+        self._ensure_task_page()
+        self.view.quick_add.focus()
+
+    def focus_search(self) -> None:
+        self._ensure_task_page()
+        self.view.search_entry.focus_set()
+
     def select_task(self, task_id: int) -> None:
+        self.view.focus_set()       # so Space / Delete act on the task, not a text field
         if task_id == self.selected_id:
             return
         self.view.detail.flush()
         self.selected_id = task_id
         self.view.task_list.set_selected(task_id)
         self._show_detail()
+
+    # ---------- quick add ----------
+    def preview_quick_add(self, text: str) -> str:
+        parsed = parse(text)
+        parts = [parsed.title or "(needs a title)"]
+        if parsed.due_date:
+            parts.append(f"📅 {parsed.due_date}")
+        if parsed.subject:
+            known = self.tasks.find_category(parsed.subject)
+            parts.append(f"#{known.name}" if known else f"#{parsed.subject} (new subject)")
+        if parsed.priority != "medium":
+            parts.append(f"{parsed.priority} priority")
+        if parsed.recurrence:
+            parts.append(f"🔁 {parsed.recurrence}")
+        return "  ·  ".join(parts)
+
+    def quick_add(self, text: str) -> None:
+        task = self.tasks.add_parsed(parse(text), default_category_id=self.subject_id)
+        self.selected_id = task.id
+        self.refresh()
+        if task.id not in self.view.task_list.cards:
+            self.view.toast.show(f"Added “{short(task.title)}” (not in this view)")
+
+    # ---------- undo ----------
+    def _offer_undo(self, message: str, action) -> None:
+        self._undo.append(action)
+        del self._undo[:-UNDO_LIMIT]
+        self.view.toast.show(message, on_undo=self.undo)
+
+    def undo(self) -> None:
+        if not self._undo:
+            return
+        self.view.detail.flush()
+        try:
+            self._undo.pop()()
+        except sqlite3.IntegrityError:
+            self.view.toast.show("Sorry, that can no longer be undone")
+        else:
+            self.view.toast.hide()
+        self.refresh()
 
     # ---------- subjects ----------
     def open_subject_dialog(self) -> None:
@@ -107,19 +184,36 @@ class AppController:
 
     def toggle_task(self, task_id: int) -> None:
         self.view.detail.flush()
-        # saved first, so the change survives even if the animation is interrupted
-        if self.tasks.toggle(task_id).is_done:
-            self.view.task_list.animate_completion(task_id, on_done=self.refresh)
-        else:
+        task = self.tasks.get(task_id)
+        if task is None:
+            return
+        if task.is_done:
+            self.tasks.toggle(task_id)
             self.refresh()
+            return
+        # saved first, so the change survives even if the animation is interrupted
+        done = self.tasks.complete(task_id)
+        message = "Nice! 🎉  Next one scheduled" if done.next_id else "Nice! 🎉"
+        self._offer_undo(message, lambda: self.tasks.undo_complete(done))
+        self.view.task_list.animate_completion(task_id, on_done=self.refresh)
 
     def delete_task(self, task_id: int) -> None:
-        task = self.tasks.get(task_id)
-        # Day 3 replaces this confirm with an Undo toast
-        if task and messagebox.askyesno("Delete task", f"Delete “{task.title}”?", parent=self.view):
-            self.view.detail.flush()
-            self.tasks.delete(task_id)
-            self.refresh()
+        self.view.detail.flush()
+        if self.tasks.get(task_id) is None:
+            return
+        deletion = self.tasks.delete(task_id)
+        self._offer_undo(f"Deleted “{short(deletion.task.title)}”",
+                         lambda: self.tasks.restore(deletion))
+        self.refresh()
+
+    def toggle_selected(self) -> None:
+        if self.current_view != "exams" and self.selected_id in self.view.task_list.cards:
+            self.toggle_task(self.selected_id)
+
+    def delete_selected(self) -> None:
+        # only a card you can see can be deleted from the keyboard
+        if self.current_view != "exams" and self.selected_id in self.view.task_list.cards:
+            self.delete_task(self.selected_id)
 
     # ---------- detail panel ----------
     def save_notes(self, task_id: int, notes: str) -> None:
@@ -136,5 +230,59 @@ class AppController:
         self.refresh()
 
     def delete_subtask(self, task_id: int) -> None:
-        self.tasks.delete(task_id)
+        self.view.detail.flush()
+        deletion = self.tasks.delete(task_id)
+        self._offer_undo("Subtask deleted", lambda: self.tasks.restore(deletion))
         self.refresh()
+
+    # ---------- Pomodoro ----------
+    def toggle_timer(self) -> None:
+        self.timer.toggle(self.selected_id)
+
+    def stop_timer(self) -> None:
+        self.timer.stop()
+        if not self.view.typing():
+            self.refresh()
+
+    def _show_timer(self) -> None:
+        task = self.tasks.get(self.timer.task_id) if self.timer.task_id else None
+        self.view.detail.pomodoro.update_timer(
+            self.timer.remaining, self.timer.state, self.timer.phase,
+            short(task.title) if task else None)
+
+    def _log_focus(self, task_id, started_at: str, minutes: int) -> None:
+        self.tasks.log_focus(task_id, started_at, minutes)
+
+    def _phase_ended(self, phase: str) -> None:
+        message = ("Focus session saved. Take a break ☕" if phase == "focus"
+                   else "Break over. Ready for another round? 🍅")
+        self.view.bell()
+        notify("Study To-Do", message)
+        self.view.toast.show(message)
+        # redraw the focused-minutes total, but never pull the cursor out of a text field
+        if not self.view.typing():
+            self.refresh()
+
+    # ---------- exams ----------
+    def _exam_cards(self, categories) -> list[dict]:
+        by_id = {c.id: c for c in categories}
+        return [dict(id=e.id, title=e.title, date=e.exam_date, subject=by_id.get(e.category_id),
+                     countdown=countdown(days_left(e)), urgency=urgency(days_left(e)))
+                for e in self.exams.list()]
+
+    def open_exam_dialog(self) -> None:
+        ExamDialog(self.view, self.tasks.categories(), on_save=self._add_exam)
+
+    def _add_exam(self, title: str, exam_date: str, category_id) -> None:
+        self.exams.add(title, exam_date, category_id)
+        self.refresh()
+
+    def delete_exam(self, exam_id: int) -> None:
+        exam = self.exams.delete(exam_id)
+        if exam:
+            self._offer_undo(f"Deleted “{short(exam.title)}”", lambda: self.exams.restore(exam))
+            self.refresh()
+
+
+def short(text: str, limit: int = 32) -> str:
+    return text if len(text) <= limit else text[:limit - 1] + "…"

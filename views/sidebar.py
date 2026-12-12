@@ -5,7 +5,7 @@ from config.theme import C, PAD, RADIUS, font
 from views.hover import bind_hover, bind_tree
 
 NAV_ITEMS = [("today", "☀  Today"), ("upcoming", "📅  Upcoming"),
-             ("all", "📋  All"), ("completed", "✅  Done")]
+             ("all", "📋  All"), ("completed", "✅  Done"), ("exams", "🎓  Exams")]
 
 
 class Sidebar(ctk.CTkFrame):

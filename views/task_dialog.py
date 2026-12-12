@@ -7,17 +7,18 @@ from tkcalendar import DateEntry
 from config.theme import C, DATE_FMT, FONT, PAD, PRIORITIES, RADIUS, SIZES, font
 
 NO_SUBJECT = "— none —"
+REPEATS = {"Never": None, "Daily": "daily", "Weekly": "weekly"}
 HOURS = [f"{h:02d}" for h in range(24)]
 MINUTES = ["00", "15", "30", "45", "59"]
 
 
 class TaskDialog(ctk.CTkToplevel):
-    """Calls on_save(dict) with keys title, notes, category_id, priority, due_date."""
+    """Calls on_save(dict): title, notes, category_id, priority, due_date, recurrence."""
 
     def __init__(self, master, categories, on_save, task=None, default_category_id=None):
         super().__init__(master, fg_color=C["bg"])
         self.title("Edit task" if task else "New task")
-        self.geometry("440x560")
+        self.geometry("440x630")
         self.resizable(False, False)
         self.transient(master)
         self.on_save = on_save
@@ -77,6 +78,14 @@ class TaskDialog(ctk.CTkToplevel):
         self.minute = ctk.CTkOptionMenu(due_row, values=MINUTES, **menu_style)
         self.minute.pack(side="left", padx=(2, 0))
 
+        ctk.CTkLabel(body, text="REPEAT", **label_style).pack(fill="x")
+        self.repeat = ctk.CTkSegmentedButton(
+            body, values=list(REPEATS), font=font("body"),
+            selected_color=C["accent"], selected_hover_color=C["accent_hover"],
+            unselected_color=C["card"], unselected_hover_color=C["border"],
+            text_color=C["text"], fg_color=C["border"])
+        self.repeat.pack(fill="x", pady=(2, PAD["xs"]))
+
         self.error = ctk.CTkLabel(body, text="", text_color=C["overdue_text"], font=font("caption"))
         self.error.pack(fill="x")
 
@@ -120,6 +129,8 @@ class TaskDialog(ctk.CTkToplevel):
             self.hour.set("23")
             self.minute.set("59")
         self._toggle_due()
+        current = task.recurrence if task else None
+        self.repeat.set(next(label for label, value in REPEATS.items() if value == current))
 
     def _toggle_due(self):
         state = "normal" if self.has_due.get() else "disabled"
@@ -138,6 +149,7 @@ class TaskDialog(ctk.CTkToplevel):
             category_id=self.cat_by_name.get(self.subject.get()),
             priority=self.priority.get().lower(),
             due_date=due,
+            recurrence=REPEATS[self.repeat.get()],
         )
         if not data["title"]:
             self.error.configure(text="Please give the task a title 🙂")

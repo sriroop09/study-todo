@@ -1,14 +1,32 @@
 """Business logic for tasks and categories. Testable without the UI."""
 import sqlite3
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Optional
 
-from config.theme import DATE_FMT, PRIORITIES
+from config.theme import DATE_FMT, PRIORITIES, SUBJECT_COLOURS
 from database.models import Category, Task
 from database.repository import Repository
+from services.parser_service import ParsedTask
 
 VIEWS = ("today", "upcoming", "all", "completed")
 SORTS = ("due", "priority", "created")
+RECURRENCE = {"daily": timedelta(days=1), "weekly": timedelta(weeks=1)}
+
+
+@dataclass
+class Completion:
+    """What completing a task changed, so that it can be undone."""
+    task: Task
+    recurrence: Optional[str]
+    next_id: Optional[int] = None
+
+
+@dataclass
+class Deletion:
+    task: Task
+    rows: list
+    focus_links: list
 
 
 class TaskService:
@@ -28,11 +46,22 @@ class TaskService:
         return title, priority, due_date or None
 
     # ---------- task CRUD ----------
+    @staticmethod
+    def _repeat_due(recurrence: Optional[str], due_date: Optional[str]) -> Optional[str]:
+        """A repeating task needs a date to repeat from; default to tonight."""
+        if recurrence and recurrence not in RECURRENCE:
+            raise ValueError(f"Repeat must be one of {tuple(RECURRENCE)}")
+        if recurrence and not due_date:
+            return datetime.now().strftime("%Y-%m-%d 23:59")
+        return due_date
+
     def add(self, title: str, notes: str = "", category_id: Optional[int] = None,
-            priority: str = "medium", due_date: Optional[str] = None) -> Task:
+            priority: str = "medium", due_date: Optional[str] = None,
+            recurrence: Optional[str] = None) -> Task:
         title, priority, due_date = self._clean(title, priority, due_date)
         task = Task(title=title, notes=notes or None, category_id=category_id,
-                    priority=priority, due_date=due_date)
+                    priority=priority, due_date=self._repeat_due(recurrence, due_date),
+                    recurrence=recurrence or None)
         task.id = self.repo.add_task(task)
         return self.repo.get_task(task.id)
 
@@ -44,23 +73,86 @@ class TaskService:
             setattr(task, key, value)
         task.title, task.priority, task.due_date = self._clean(task.title, task.priority, task.due_date)
         task.notes = task.notes or None
+        task.recurrence = task.recurrence or None
+        task.due_date = self._repeat_due(task.recurrence, task.due_date)
         self.repo.update_task(task)
         return task
 
-    def delete(self, task_id: int) -> Task:
-        """Delete and return the removed task (kept for undo later)."""
+    def delete(self, task_id: int) -> Deletion:
+        """Delete, returning what restore() needs to bring it back."""
         task = self._require(task_id)
+        deletion = Deletion(task, *self.repo.snapshot_task(task_id))
         self.repo.delete_task(task_id)
-        return task
+        return deletion
+
+    def restore(self, deletion: Deletion) -> None:
+        self.repo.restore_task(deletion.rows, deletion.focus_links)
 
     def toggle(self, task_id: int, now: Optional[datetime] = None) -> Task:
         task = self._require(task_id)
         if task.is_done:
             self.repo.update_status(task_id, "pending", None)
-        else:
-            done_at = (now or datetime.now()).strftime(DATE_FMT)
-            self.repo.update_status(task_id, "done", done_at)
-        return self.repo.get_task(task_id)
+            return self.repo.get_task(task_id)
+        return self.complete(task_id, now).task
+
+    def complete(self, task_id: int, now: Optional[datetime] = None) -> Completion:
+        """Mark done; a repeating task also creates its next occurrence."""
+        now = now or datetime.now()
+        task = self._require(task_id)
+        done = Completion(task, task.recurrence)
+        if task.recurrence and task.parent_id is None and not task.is_done:
+            done.next_id = self._spawn_next(task, now)
+            task.recurrence = None      # the new copy carries it, so re-ticking can't duplicate
+        task.status, task.completed_at = "done", now.strftime(DATE_FMT)
+        self.repo.update_task(task)
+        done.task = self.repo.get_task(task_id)
+        return done
+
+    def undo_complete(self, done: Completion) -> None:
+        task = self.repo.get_task(done.task.id)
+        if task is None:
+            return
+        task.status, task.completed_at, task.recurrence = "pending", None, done.recurrence
+        self.repo.update_task(task)
+        if done.next_id:
+            self.repo.delete_task(done.next_id)
+
+    def _spawn_next(self, task: Task, now: datetime) -> int:
+        step = RECURRENCE[task.recurrence]
+        due = (task.due_dt or now) + step
+        while due <= now:               # skip occurrences that were already missed
+            due += step
+        next_id = self.repo.add_task(Task(
+            title=task.title, notes=task.notes, category_id=task.category_id,
+            priority=task.priority, due_date=due.strftime(DATE_FMT),
+            recurrence=task.recurrence, est_minutes=task.est_minutes))
+        for sub in self.repo.list_subtasks(task.id):
+            self.repo.add_task(Task(title=sub.title, parent_id=next_id,
+                                    category_id=sub.category_id))
+        return next_id
+
+    # ---------- quick add + focus ----------
+    def add_parsed(self, parsed: ParsedTask, default_category_id: Optional[int] = None) -> Task:
+        """Add a quick-add result, creating its #subject if it is new."""
+        self._clean(parsed.title, parsed.priority, parsed.due_date)  # before creating a subject
+        category_id = default_category_id
+        if parsed.subject:
+            found = self.find_category(parsed.subject)
+            category_id = (found or self.add_category(parsed.subject, self.next_colour())).id
+        return self.add(parsed.title, category_id=category_id, priority=parsed.priority,
+                        due_date=parsed.due_date, recurrence=parsed.recurrence)
+
+    def find_category(self, name: str) -> Optional[Category]:
+        return next((c for c in self.categories() if c.name.casefold() == name.casefold()), None)
+
+    def next_colour(self) -> str:
+        used = [c.colour for c in self.categories()]
+        return min(SUBJECT_COLOURS.values(), key=used.count)
+
+    def log_focus(self, task_id: Optional[int], started_at: str, minutes: int) -> None:
+        if task_id is not None and self.repo.get_task(task_id) is None:
+            task_id = None              # task was deleted while the timer ran
+        self.repo.add_focus_session(task_id, started_at, minutes)
 
     def get(self, task_id: int) -> Optional[Task]:
         return self.repo.get_task(task_id)

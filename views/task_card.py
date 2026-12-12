@@ -76,6 +76,8 @@ class TaskCard(ctk.CTkFrame):
         extras = []
         if subtasks:
             extras.append(f"☑ {subtasks[0]}/{subtasks[1]} subtasks")
+        if task.recurrence:
+            extras.append(f"🔁 {task.recurrence}")
         if task.notes:
             extras.append("📝")
         if extras:

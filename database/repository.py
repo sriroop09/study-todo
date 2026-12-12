@@ -3,7 +3,7 @@ import sqlite3
 from dataclasses import asdict
 from typing import Optional
 
-from database.models import Category, Task
+from database.models import Category, Exam, Task
 
 _TASK_COLS = ("title", "notes", "category_id", "priority", "due_date", "status",
               "parent_id", "recurrence", "est_minutes", "actual_minutes", "position",
@@ -67,6 +67,52 @@ class Repository:
 
     def delete_task(self, task_id: int) -> None:
         self.conn.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        self.conn.commit()
+
+    def snapshot_task(self, task_id: int) -> tuple[list[dict], list[tuple[int, int]]]:
+        """Everything a delete would destroy: the task, its subtasks and focus links."""
+        rows = [dict(r) for r in self.conn.execute(
+            "SELECT * FROM tasks WHERE id = ? OR parent_id = ? ORDER BY id != ?",
+            (task_id, task_id, task_id))]
+        marks = ", ".join("?" for _ in rows)
+        links = [(r["id"], r["task_id"]) for r in self.conn.execute(
+            f"SELECT id, task_id FROM focus_sessions WHERE task_id IN ({marks})",
+            [row["id"] for row in rows])]
+        return rows, links
+
+    def restore_task(self, rows: list[dict], links: list[tuple[int, int]]) -> None:
+        with self.conn:     # all or nothing
+            for row in rows:
+                if row["category_id"] and not self.get_category(row["category_id"]):
+                    row = {**row, "category_id": None}
+                marks = ", ".join("?" for _ in row)
+                self.conn.execute(f"INSERT INTO tasks ({', '.join(row)}) VALUES ({marks})",
+                                  tuple(row.values()))
+            self.conn.executemany("UPDATE focus_sessions SET task_id = ? WHERE id = ?",
+                                  [(task_id, session_id) for session_id, task_id in links])
+
+    # ---------- focus sessions ----------
+    def add_focus_session(self, task_id: Optional[int], started_at: str, minutes: int) -> None:
+        with self.conn:
+            self.conn.execute("INSERT INTO focus_sessions (task_id, started_at, duration_min)"
+                              " VALUES (?, ?, ?)", (task_id, started_at, minutes))
+            self.conn.execute("UPDATE tasks SET actual_minutes = actual_minutes + ? WHERE id = ?",
+                              (minutes, task_id))
+
+    # ---------- exams ----------
+    def add_exam(self, exam: Exam) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO exams (id, category_id, title, exam_date) VALUES (?, ?, ?, ?)",
+            (exam.id, exam.category_id, exam.title, exam.exam_date))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def list_exams(self) -> list[Exam]:
+        rows = self.conn.execute("SELECT * FROM exams ORDER BY exam_date, id")
+        return [Exam.from_row(r) for r in rows]
+
+    def delete_exam(self, exam_id: int) -> None:
+        self.conn.execute("DELETE FROM exams WHERE id = ?", (exam_id,))
         self.conn.commit()
 
     # ---------- categories ----------
