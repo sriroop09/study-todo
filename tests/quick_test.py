@@ -19,9 +19,8 @@ def main():
     now = datetime(2026, 12, 12, 10, 0)
     fmt = lambda d: d.strftime(DATE_FMT)
 
-    cats = svc.categories()
-    assert [c.name for c in cats] == ["DBMS", "DSA", "OS"], cats
-    os_id = next(c.id for c in cats if c.name == "OS")
+    assert svc.categories() == []      # no subjects until the student adds one
+    os_id = svc.add_category("OS", "#7FB6E3").id
 
     a = svc.add("OS assignment", category_id=os_id, priority="high", due_date=fmt(now + timedelta(hours=7)))
     b = svc.add("DSA sheet", due_date=fmt(now + timedelta(days=2)))

@@ -1,7 +1,7 @@
 """Glue between views and services: handles UI events and refreshes the view."""
 import sqlite3
+from collections import Counter
 from datetime import date
-from tkinter import messagebox
 
 import customtkinter as ctk
 
@@ -55,6 +55,7 @@ class AppController:
     def refresh(self) -> None:
         self.view.detail.flush()    # save pending notes before re-reading data
         categories = self.tasks.categories()
+        self._update_sidebar()
         if self.current_view in PAGES:
             data = {"exams": lambda: [self._exam_cards(categories)],
                     "stats": lambda: [self.stats.summary()],
@@ -68,6 +69,21 @@ class AppController:
                 self.sort, self.stats.streak())
         self._show_detail()
 
+    def _update_sidebar(self) -> None:
+        """Read-only counts for the sidebar."""
+        views = ("today", "upcoming", "all")
+        lists = {view: [t for t in self.tasks.list_view(view) if not t.is_done] for view in views}
+        counts = {view: len(tasks) for view, tasks in lists.items()}
+        counts["completed"] = len(self.tasks.list_view("completed"))
+        counts["exams"] = sum(days_left(e) >= 0 for e in self.exams.list())
+        self.view.sidebar.set_summary(
+            counts, Counter(t.category_id for t in lists["all"]), self.stats.streak())
+        today = date.today().isoformat()
+        self.view.summary.set_focus(
+            sum(minutes for _, minutes in self.stats.repo.focus_by_subject(today)))
+        exam = self.exams.next_exam()
+        self.view.summary.set_exam((exam.title, days_left(exam)) if exam else None)
+
     def _show_detail(self) -> None:
         task = self.tasks.get(self.selected_id) if self.selected_id else None
         if task is None:
@@ -77,9 +93,9 @@ class AppController:
             category = next((c for c in self.tasks.categories() if c.id == task.category_id), None)
             self.view.detail.show(task, category, self.tasks.subtasks(task.id))
         self._show_timer()
-        exam = self.exams.next_exam()
-        self.view.detail.pomodoro.set_exam(
-            f"🎓 {exam.title} {countdown(days_left(exam))}" if exam else "")
+        self.view.detail.exams.set(
+            (e.title, e.exam_date, days_left(e), urgency(days_left(e)))
+            for e in self.exams.list() if days_left(e) >= 0)
 
     def close(self) -> None:
         self.view.detail.flush()
@@ -179,8 +195,8 @@ class AppController:
 
     def delete_subject(self, cat_id: int) -> None:
         cat = next((c for c in self.tasks.categories() if c.id == cat_id), None)
-        if cat and messagebox.askyesno(
-                "Delete subject", f"Delete “{cat.name}”?\nIts tasks are kept.", parent=self.view):
+        if cat and self.view.confirm(
+                "Delete subject", f"Delete “{cat.name}”?\nIts tasks are kept.", "Delete"):
             self.view.detail.flush()
             self.tasks.delete_category(cat_id)
             if self.subject_id == cat_id:
@@ -269,11 +285,23 @@ class AppController:
         if not self.view.typing():
             self.refresh()
 
+    def set_timer_phase(self, phase: str) -> None:
+        self.timer.set_phase(phase)
+
     def _show_timer(self) -> None:
-        task = self.tasks.get(self.timer.task_id) if self.timer.task_id else None
+        timer = self.timer
+        task_id = self.selected_id if timer.state == "idle" else timer.task_id
+        task = self.tasks.get(task_id) if task_id else None
+        if timer.phase == "break":
+            line = "Stretch and relax"
+        elif task:
+            subject = next((c.name for c in self.tasks.categories() if c.id == task.category_id),
+                           None)
+            line = f"on #{short(subject, 14)}" if subject else f"on {short(task.title, 18)}"
+        else:
+            line = "Ctrl+P to start"
         self.view.detail.pomodoro.update_timer(
-            self.timer.remaining, self.timer.state, self.timer.phase,
-            short(task.title) if task else None)
+            timer.remaining, timer.state, timer.phase, timer.length, line)
 
     def _log_focus(self, task_id, started_at: str, minutes: int) -> None:
         self.tasks.log_focus(task_id, started_at, minutes)

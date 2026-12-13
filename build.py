@@ -5,6 +5,7 @@ import PyInstaller.__main__
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 ICON = os.path.join(ROOT, "assets", "icon.ico")
+FONTS = os.path.join(ROOT, "assets", "fonts")
 
 
 def main() -> None:
@@ -17,6 +18,7 @@ def main() -> None:
         "--clean",
         f"--icon={ICON}",
         f"--add-data={ICON}{os.pathsep}assets",
+        f"--add-data={FONTS}{os.pathsep}assets/fonts",
         "--collect-all=customtkinter",                      # theme files
         "--hidden-import=babel.numbers",                    # needed by tkcalendar
         "--hidden-import=plyer.platforms.win.notification",  # loaded by name at runtime

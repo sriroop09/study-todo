@@ -7,7 +7,13 @@ def walk(widget, skip: tuple = ()):
     if isinstance(widget, skip):
         return
     yield widget
-    for child in widget.winfo_children():
+    children = list(widget.winfo_children())
+    # customtkinter leaves a widget's own background canvas out of its children, but
+    # that canvas is what the pointer is over wherever there is no text
+    canvas = getattr(widget, "_canvas", None)
+    if canvas is not None and canvas not in children:
+        children.append(canvas)
+    for child in children:
         yield from walk(child, skip)
 
 

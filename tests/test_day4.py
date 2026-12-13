@@ -64,11 +64,12 @@ def test_streak_and_summary(repo, tasks):
     stats = StatsService(repo)
     today = date(2026, 12, 12)
     assert stats.streak(today) == 0 and stats.summary(today).completion == 0
+    subject = tasks.add_category("DSA", "#A28BE6").id
     for days_ago in (1, 2, 3, 5):
-        task = tasks.add(f"t{days_ago}", category_id=1)
+        task = tasks.add(f"t{days_ago}", category_id=subject)
         tasks.toggle(task.id, NOW - timedelta(days=days_ago))
     assert stats.streak(today) == 3                 # nothing yet today: still alive
-    open_task = tasks.add("open", category_id=1)
+    open_task = tasks.add("open", category_id=subject)
     tasks.log_focus(open_task.id, at(hours=-1), 25)
     tasks.log_focus(None, at(hours=-1), 10)
     tasks.log_focus(open_task.id, at(days=-30), 99)  # outside the week

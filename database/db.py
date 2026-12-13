@@ -58,9 +58,6 @@ CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_date);
 """
 
-DEFAULT_CATEGORIES = [("DSA", "#F7B7B7"), ("OS", "#B5D8F0"), ("DBMS", "#BDE3C3")]
-
-
 def app_dir() -> str:
     """Folder the app runs from; works both from source and as a PyInstaller exe."""
     if getattr(sys, "frozen", False):
@@ -86,6 +83,4 @@ def connect(path: str | None = None) -> sqlite3.Connection:
 
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
-    if conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0] == 0:
-        conn.executemany("INSERT INTO categories(name, colour) VALUES (?, ?)", DEFAULT_CATEGORIES)
     conn.commit()

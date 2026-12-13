@@ -1,65 +1,59 @@
 """Small popup to create a subject with a pastel colour."""
 import customtkinter as ctk
 
-from config.theme import C, PAD, RADIUS, SUBJECT_COLOURS, font
+from config.theme import (BORDER, C, DIALOG, PRIORITY_COLOURS, SIZE, SPACE, SUBJECT_COLOURS,
+                          entry_style, font, pill)
+from views.components import AccentButton, Button, Dialog, OutlineButton
+from views.hover import bind_hover
 
 
-class SubjectDialog(ctk.CTkToplevel):
+class SubjectDialog(Dialog):
     """Calls on_save(name, colour); a ValueError from it is shown in the dialog."""
 
     def __init__(self, master, on_save):
-        super().__init__(master, fg_color=C["bg"])
-        self.title("New subject")
-        self.geometry("360x250")
-        self.resizable(False, False)
-        self.transient(master)
+        super().__init__(master, "New subject", DIALOG["subject"])
         self.on_save = on_save
         self.colour = next(iter(SUBJECT_COLOURS.values()))
 
         body = ctk.CTkFrame(self, fg_color="transparent")
-        body.pack(fill="both", expand=True, padx=PAD["xl"], pady=PAD["lg"])
+        body.pack(fill="both", expand=True, padx=SPACE["outer"], pady=SPACE["card"])
 
-        self.name_entry = ctk.CTkEntry(
-            body, height=36, placeholder_text="e.g. Thermo", corner_radius=RADIUS["input"],
-            border_color=C["border"], fg_color=C["card"], text_color=C["text"], font=font("body"))
+        self.name_entry = ctk.CTkEntry(body, placeholder_text="e.g. Thermo", **entry_style())
         self.name_entry.pack(fill="x")
 
         swatches = ctk.CTkFrame(body, fg_color="transparent")
-        swatches.pack(pady=PAD["lg"])
+        swatches.pack(pady=SPACE["xl"])
         self.swatches = {}
         for colour in SUBJECT_COLOURS.values():
-            btn = ctk.CTkButton(swatches, text="", width=30, height=30, corner_radius=15,
-                                fg_color=colour, hover_color=colour, border_color=C["text"],
+            btn = Button(swatches, text="", width=SIZE["swatch"], height=SIZE["swatch"],
+                                corner_radius=pill(SIZE["swatch"]), fg_color=colour,
+                                hover_color=colour, border_color=C["heading"],
                                 command=lambda c=colour: self._pick(c))
-            btn.pack(side="left", padx=3)
+            btn.pack(side="left", padx=SPACE["sm"])
+            bind_hover(btn, lambda b=btn: b.configure(border_width=BORDER["thick"]),
+                       lambda c=colour: self._pick(self.colour))
             self.swatches[colour] = btn
         self._pick(self.colour)
 
-        self.error = ctk.CTkLabel(body, text="", text_color=C["overdue_text"], font=font("caption"))
+        self.error = ctk.CTkLabel(
+            body, text="", font=font("meta"),
+            text_color=PRIORITY_COLOURS["high"][1])
         self.error.pack(fill="x")
 
         buttons = ctk.CTkFrame(body, fg_color="transparent")
         buttons.pack(fill="x", side="bottom")
-        ctk.CTkButton(buttons, text="Add", width=100, height=34, corner_radius=RADIUS["button"],
-                      fg_color=C["accent"], hover_color=C["accent_hover"], text_color="white",
-                      font=font("body", "bold"), command=self._save).pack(side="right")
-        ctk.CTkButton(buttons, text="Cancel", width=90, height=34, corner_radius=RADIUS["button"],
-                      fg_color="transparent", hover_color=C["border"], text_color=C["text_2"],
-                      font=font("body"), command=self.destroy).pack(side="right", padx=PAD["sm"])
+        AccentButton(buttons, "Add", self._save, width=SIZE["add_w"]).pack(side="right")
+        OutlineButton(buttons, "Cancel", self.destroy, width=SIZE["cancel_w"]).pack(
+            side="right", padx=SPACE["md"])
 
         self.bind("<Return>", lambda e: self._save())
         self.bind("<Escape>", lambda e: self.destroy())
-        self.after(150, self._focus)
-
-    def _focus(self):
-        self.lift()
-        self.grab_set()
-        self.name_entry.focus_set()
+        self.focus_first(self.name_entry)
 
     def _pick(self, colour):
         self.colour = colour
         for value, btn in self.swatches.items():
-            btn.configure(border_width=2 if value == colour else 0)
+            btn.configure(border_width=BORDER["thick"] if value == colour else 0)
 
     def _save(self):
         try:
