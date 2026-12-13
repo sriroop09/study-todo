@@ -107,7 +107,10 @@ class Menu(ctk.CTkOptionMenu):
         super().__init__(master, **options)
 
     def _open_dropdown_menu(self):
-        PopupList(self, self._values, self.get(), self._dropdown_callback).show()
+        # customtkinter focuses whatever was clicked once this handler returns, which would
+        # take focus from the list and close it, so open it after the click has been handled
+        self.after(1, lambda: PopupList(
+            self, self._values, self.get(), self._dropdown_callback).show())
 
     def _clicked(self, event=0):
         if self._state == "disabled" or not self._values:
